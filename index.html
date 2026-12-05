@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#1f6f3a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Gastos">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <title>Gastos Zestori</title>
+</head>
+<body>
+  <!-- Login -->
+  <section id="login" class="screen hidden">
+    <div class="login-box">
+      <div class="logo">🍋</div>
+      <h1>Gastos Zestori</h1>
+      <p class="muted">Entra con tu cuenta de arboles.zestori.mx</p>
+      <form id="login-form">
+        <input id="login-email" type="email" autocomplete="username" placeholder="Correo" required>
+        <input id="login-pass" type="password" autocomplete="current-password" placeholder="Contraseña" required>
+        <button type="submit" class="btn primary">Entrar</button>
+        <p id="login-error" class="error"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- App -->
+  <main id="app" class="hidden">
+    <header class="topbar">
+      <h1 id="title">Capturar</h1>
+      <span id="sync" class="sync hidden"></span>
+    </header>
+
+    <section id="tab-capturar" class="tab">
+      <p class="hint">Toca un concepto y escribe el monto</p>
+      <div id="quick-grid" class="grid"></div>
+      <button id="btn-mas" class="btn ghost wide">Más conceptos…</button>
+      <h3 class="section-title">Hoy</h3>
+      <div id="today-list" class="list"></div>
+    </section>
+
+    <section id="tab-gastos" class="tab hidden">
+      <div class="filters">
+        <input id="f-mes" type="month">
+        <select id="f-negocio">
+          <option value="">Todos</option>
+          <option value="Zestori">Zestori</option>
+          <option value="Personal">Personal</option>
+        </select>
+      </div>
+      <div id="pend-box"></div>
+      <div id="gastos-sum" class="sumbar"></div>
+      <div id="gastos-list" class="list"></div>
+    </section>
+
+    <section id="tab-reportes" class="tab hidden">
+      <div class="filters">
+        <select id="r-periodo"></select>
+        <select id="r-negocio">
+          <option value="Zestori">Zestori</option>
+          <option value="Personal">Personal</option>
+          <option value="">Todo</option>
+        </select>
+      </div>
+      <div id="r-kpis" class="kpis"></div>
+      <h3 class="section-title">Por categoría</h3>
+      <div id="r-cats" class="bars"></div>
+      <h3 class="section-title">Mes a mes <span id="r-trend-name" class="muted"></span></h3>
+      <div id="r-trend" class="trend"></div>
+    </section>
+
+    <section id="tab-facturas" class="tab hidden">
+      <div class="card">
+        <h3>Subir facturas (XML)</h3>
+        <p class="muted">Elige uno o varios XML del CFDI (desde Archivos o Mail). La app toma el IVA exacto, liga la factura con el gasto que ya capturaste y clasifica por proveedor.</p>
+        <label class="btn primary wide file-btn">Elegir XML…
+          <input id="xml-input" type="file" accept=".xml,text/xml,application/xml" multiple hidden>
+        </label>
+      </div>
+      <div id="xml-result" class="list"></div>
+      <div class="card">
+        <h3>Exportar</h3>
+        <p class="muted">Descarga los gastos del periodo en CSV (abre en Excel).</p>
+        <div class="filters"><select id="x-periodo"></select></div>
+        <button id="btn-csv" class="btn ghost wide">Descargar CSV</button>
+      </div>
+      <button id="btn-logout" class="btn link wide">Cerrar sesión</button>
+    </section>
+
+    <nav class="tabbar">
+      <button data-tab="capturar" class="active"><span>➕</span>Capturar</button>
+      <button data-tab="gastos"><span>📋</span>Gastos</button>
+      <button data-tab="reportes"><span>📊</span>Reportes</button>
+      <button data-tab="facturas"><span>🧾</span>Facturas</button>
+    </nav>
+  </main>
+
+  <!-- Hoja de captura / edición -->
+  <div id="sheet" class="sheet hidden">
+    <div class="sheet-bg" data-close></div>
+    <form id="sheet-form" class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn link" data-close>Cancelar</button>
+        <strong id="sheet-title">Gasto</strong>
+        <button type="submit" class="btn link strong">Guardar</button>
+      </div>
+      <div class="amount-row">
+        <span>$</span>
+        <input id="s-total" inputmode="decimal" autocomplete="off" placeholder="0.00" required>
+      </div>
+      <div id="s-iva-info" class="muted center"></div>
+      <div class="seg" id="s-negocio">
+        <button type="button" data-v="Zestori">Zestori</button>
+        <button type="button" data-v="Personal">Personal</button>
+      </div>
+      <label>Concepto<select id="s-sub"></select></label>
+      <label>Fecha<input id="s-fecha" type="date" required></label>
+      <label>Proveedor<input id="s-prov" list="prov-list" placeholder="Opcional"></label>
+      <label>Descripción<input id="s-desc" placeholder="Opcional"></label>
+      <details id="s-more">
+        <summary>IVA y más</summary>
+        <label>IVA<input id="s-iva" inputmode="decimal" placeholder="auto"></label>
+        <label>Notas<input id="s-notas"></label>
+        <label class="check"><input id="s-recordar" type="checkbox"> Recordar este concepto para el proveedor</label>
+        <div id="s-factura-info" class="muted"></div>
+      </details>
+      <div id="s-revisar" class="warn hidden"></div>
+      <button type="button" id="s-delete" class="btn danger wide hidden">Eliminar gasto</button>
+    </form>
+  </div>
+
+  <!-- Lista completa de conceptos -->
+  <div id="picker" class="sheet hidden">
+    <div class="sheet-bg" data-close></div>
+    <div class="sheet-body tall">
+      <div class="sheet-head">
+        <button type="button" class="btn link" data-close>Cerrar</button>
+        <strong>Conceptos</strong><span></span>
+      </div>
+      <div id="picker-list"></div>
+    </div>
+  </div>
+
+  <datalist id="prov-list"></datalist>
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
