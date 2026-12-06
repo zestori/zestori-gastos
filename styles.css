@@ -117,7 +117,7 @@ summary { color: var(--green); font-size: 15px; padding: 6px 0; }
 .decl { border-color: var(--green); }
 .small { font-size: 12px; margin: 8px 0 0; }
 .itable { font-size: 13px; font-variant-numeric: tabular-nums; }
-.itable .th, .itable .tr { display: grid; grid-template-columns: 2.6em 1fr 1fr 1fr 1fr; gap: 4px; padding: 6px 0; text-align: right; }
+.itable .th, .itable .tr { display: grid; grid-template-columns: 2.4em 1.15fr 1.15fr 1fr 1fr 1.1fr; font-size: 12px; gap: 4px; padding: 6px 0; text-align: right; }
 .itable .th span:first-child, .itable .tr span:first-child { text-align: left; }
 .itable .th { color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--line); }
 .itable .tr { border-bottom: 1px solid var(--line); }

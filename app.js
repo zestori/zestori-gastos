@@ -310,14 +310,17 @@ async function renderReportes() {
     neg === 'Zestori' ? ['Gastos', per.length] : null,
   ].filter(Boolean);
   const ing = await ingresosRows();
-  const cob = bloque(ing.filter((x) => x.estatus === 'pagada' && x.fecha_pago >= a && x.fecha_pago <= b));
-  const facI = bloque(ing.filter((x) => x.estatus !== 'cancelada' && x.fecha >= a && x.fecha <= b));
-  const gSin = sum(per, 'subtotal'), neto = cob.sub - gSin;
+  const enP = (x) => x.estatus === 'pagada' && x.fecha_pago >= a && x.fecha_pago <= b;
+  const cob = bloque(ing.filter((x) => x.tipo !== 'nomina' && enP(x))), pen = bloque(ing.filter((x) => x.tipo === 'nomina' && enP(x)));
+  const facI = bloque(ing.filter((x) => x.tipo !== 'nomina' && x.estatus !== 'cancelada' && x.fecha >= a && x.fecha <= b));
+  const gSin = sum(per, 'subtotal'), neto = cob.sub + pen.sub - gSin;
   $('#r-ing').innerHTML = `<div class="card icard decl"><h3>Ingresos y neto</h3>
-    ${linea('Ingresos cobrados (sin IVA)', cob.sub)}
+    ${linea('Honorarios cobrados (sin IVA)', cob.sub)}
+    ${linea('Pensión IMSS (bruta)', pen.sub)}
+    ${linea('Total de ingresos', cob.sub + pen.sub, 'sep')}
     ${linea(`Gastos ${neg || 'totales'} (sin IVA)`, -gSin)}
     ${linea('Ingreso neto', neto, `sep big ${neto < 0 ? 'neg' : ''}`)}
-    <p class="muted small">Facturado en el periodo ${fmt(facI.sub)} sin IVA · Depositado después de retenciones ${fmt(cob.total)}</p></div>`;
+    <p class="muted small">Facturado en el periodo ${fmt(facI.sub)} sin IVA · Depositado ${fmt(cob.total + pen.total)}</p></div>`;
   $('#r-kpis').innerHTML = k.map(([l, v]) => `<div class="kpi"><small>${l}</small><b>${l === 'Gastos' ? v : fmt0(v)}</b></div>`).join('');
 
   const cats = {};
@@ -331,8 +334,8 @@ async function renderReportes() {
   $('#r-cats').innerHTML = list.map((x) => {
     const id = x.c?.id ?? 0, sel = S.rSel?.cat === id;
     const subs = sel ? `<div class="subs">${Object.entries(x.subs).sort((p, q) => q[1] - p[1]).map(([sid, v]) =>
-      `<div data-sub="${sid}"><span>${esc(subName(+sid))}</span><span>${fmt0(v)}</span></div>`).join('')}</div>` : '';
-    return `<div class="bar ${sel ? 'sel' : ''}" data-cat="${id}"><div class="top"><span>${esc((x.c?.icono || '') + ' ' + (x.c?.nombre || 'Sin categoría'))}</span><span>${fmt0(x.total)}</span></div>
+      `<div data-sub="${sid}"><span>${esc(subName(+sid))}</span><span>${nf(v)}</span></div>`).join('')}</div>` : '';
+    return `<div class="bar ${sel ? 'sel' : ''}" data-cat="${id}"><div class="top"><span>${esc((x.c?.icono || '') + ' ' + (x.c?.nombre || 'Sin categoría'))}</span><span>${nf(x.total)}</span></div>
       <div class="track"><div class="fill" style="width:${(x.total / max) * 100}%"></div></div>${subs}</div>`;
   }).join('') || '<p class="muted">Sin gastos en el periodo</p>';
 
@@ -355,7 +358,7 @@ $('#r-cats').addEventListener('click', (e) => {
 
 // ---------- ingresos (facturas emitidas) ----------
 const MI_RFC = 'LIOJ600329AGA';
-const ICOLS = 'id,cfdi_uuid,serie,folio,fecha,cliente_rfc,cliente_nombre,concepto,subtotal,iva,ret_isr,ret_iva,total,metodo_pago,estatus,fecha_pago,notas';
+const ICOLS = 'id,cfdi_uuid,tipo,exento,descuento,serie,folio,fecha,cliente_rfc,cliente_nombre,concepto,subtotal,iva,ret_isr,ret_iva,total,metodo_pago,estatus,fecha_pago,notas';
 const EST = { pagada: '✅', pendiente: '⏳', cancelada: '✖️' };
 const MESES_L = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const fdia = (d) => d ? new Date(d + 'T12:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : '';
@@ -381,10 +384,12 @@ const tot = (arr, f) => arr.reduce((s, x) => s + Number(x[f] || 0), 0);
 function bloque(arr) {
   return { n: arr.length, sub: tot(arr, 'subtotal'), iva: tot(arr, 'iva'), isr: tot(arr, 'ret_isr'), riva: tot(arr, 'ret_iva'), total: tot(arr, 'total') };
 }
+const nf = (n) => Math.round(Number(n) || 0).toLocaleString('es-MX');
 const linea = (l, v, cls = '') => `<div class="ln ${cls}"><span>${l}</span><span>${fmt(v)}</span></div>`;
 
 async function renderIngresos() {
-  const rows = await ingresosRows(), gs = await yearRows();
+  const todas = await ingresosRows(), gs = await yearRows();
+  const rows = todas.filter((x) => x.tipo !== 'nomina'), nom = todas.filter((x) => x.tipo === 'nomina');
   const y = $('#i-anio').value, m = +$('#i-mes').value;
   const pre = m ? `${y}-${String(m).padStart(2, '0')}` : y;
   const nombre = m ? `${MESES_L[m - 1].toLowerCase()} ${y}` : y;
@@ -402,6 +407,14 @@ async function renderIngresos() {
     ${linea('IVA cobrado menos retenido', cob.iva - cob.riva, 'sep')}
     ${linea('Depositado en tu cuenta', cob.total)}
     <p class="muted small">${cob.n} factura(s) cobrada(s). Referencia: IVA de gastos Zestori con factura en el periodo ${fmt(ivaGastos)}.</p></div>`;
+  const pen = bloque(nom.filter((x) => x.fecha_pago?.startsWith(pre)));
+  if (pen.n || !m) {
+    const ded = tot(nom.filter((x) => x.fecha_pago?.startsWith(pre)), 'descuento');
+    html += `<div class="card icard"><h3>🏛️ Pensión IMSS (nómina) · ${esc(nombre)}</h3>
+      ${linea('Pensión bruta', pen.sub)}${ded ? linea('Deducciones del IMSS', -ded) : ''}${pen.isr ? linea('ISR retenido', -pen.isr) : ''}
+      ${linea('Depositado en tu cuenta', pen.total, 'sep')}
+      <p class="muted small">${pen.n} recibo(s). Exenta según el recibo: no va en la declaración mensual, sí en la anual.</p></div>`;
+  }
   if (m) {
     const acum = bloque(rows.filter((x) => x.estatus === 'pagada' && x.fecha_pago >= `${y}-01-01` && x.fecha_pago <= `${pre}-31`));
     html += `<div class="card icard"><h3>Acumulado enero–${MESES_L[m - 1].toLowerCase()}</h3>
@@ -413,25 +426,29 @@ async function renderIngresos() {
     <p class="muted small">${fact.n} factura(s)${canc ? ` · ${canc} cancelada(s)` : ''}</p></div>`;
   if (!m) {
     const meses = [...Array(12)].map((_, i) => `${y}-${String(i + 1).padStart(2, '0')}`);
-    html += `<div class="card icard"><h3>Mes por mes · ${y}</h3><div class="itable"><div class="th"><span>Mes</span><span>Facturado</span><span>Cobrado</span><span>ISR ret.</span><span>IVA ret.</span></div>
+    html += `<div class="card icard"><h3>Mes por mes · ${y}</h3><div class="itable"><div class="th"><span>Mes</span><span>Facturado</span><span>Cobrado</span><span>ISR ret.</span><span>IVA ret.</span><span>Pensión</span></div>
       ${meses.map((mm, i) => {
         const f = bloque(vig.filter((x) => x.fecha.startsWith(mm))), c = bloque(rows.filter((x) => x.estatus === 'pagada' && x.fecha_pago?.startsWith(mm)));
-        if (!f.n && !c.n) return '';
-        return `<div class="tr" data-mes="${i + 1}"><span>${MESES[i]}</span><span>${fmt0(f.sub)}</span><span>${fmt0(c.sub)}</span><span>${fmt0(c.isr)}</span><span>${fmt0(c.riva)}</span></div>`;
+        const pn = bloque(nom.filter((x) => x.fecha_pago?.startsWith(mm)));
+        if (!f.n && !c.n && !pn.n) return '';
+        return `<div class="tr" data-mes="${i + 1}"><span>${MESES[i]}</span><span>${nf(f.sub)}</span><span>${nf(c.sub)}</span><span>${nf(c.isr)}</span><span>${nf(c.riva)}</span><span>${nf(pn.sub)}</span></div>`;
       }).join('')}
-      <div class="tr tot"><span>Total</span><span>${fmt0(fact.sub)}</span><span>${fmt0(cob.sub)}</span><span>${fmt0(cob.isr)}</span><span>${fmt0(cob.riva)}</span></div></div>
-      <p class="muted small">Facturado y cobrado sin IVA. Toca un mes para verlo.</p></div>`;
+      <div class="tr tot"><span>Total</span><span>${nf(fact.sub)}</span><span>${nf(cob.sub)}</span><span>${nf(cob.isr)}</span><span>${nf(cob.riva)}</span><span>${nf(pen.sub)}</span></div></div>
+      <p class="muted small">En pesos. Facturado y cobrado sin IVA; pensión bruta. Toca un mes para verlo.</p></div>`;
   }
   $('#i-resumen').innerHTML = html;
 
   const pend = rows.filter((x) => x.estatus === 'pendiente').sort((a, b) => a.fecha.localeCompare(b.fecha));
   $('#i-pend').innerHTML = pend.length ? `<div class="card pend"><h3>⏳ Por cobrar (${pend.length}) · ${fmt(tot(pend, 'total'))}</h3>
     <p class="muted">Tócala para marcarla como pagada o cancelada.</p><div class="list">${pend.map(irowHtml).join('')}</div></div>` : '';
-  const lista = rows.filter((x) => x.fecha.startsWith(pre));
-  $('#i-list-title').textContent = `Facturas emitidas · ${nombre}`;
-  $('#i-list').innerHTML = lista.map(irowHtml).join('') || '<div class="row muted">Sin facturas emitidas</div>';
+  const lista = todas.filter((x) => x.fecha.startsWith(pre));
+  $('#i-list-title').textContent = `Facturas y recibos · ${nombre}`;
+  $('#i-list').innerHTML = lista.map(irowHtml).join('') || '<div class="row muted">Sin facturas ni recibos</div>';
 }
 function irowHtml(x) {
+  if (x.tipo === 'nomina') return `<div class="row" data-ing="${x.id}"><div class="ic">🏛️</div>
+    <div class="tx"><div>Pensión IMSS</div><small>Recibo ${esc(x.folio || '')} · pagada ${fdia(x.fecha_pago)}</small></div>
+    <div class="amt">${fmt(x.total)}<small>bruta ${fmt(x.subtotal)}</small></div></div>`;
   const st = x.estatus === 'pagada' ? `pagada ${fdia(x.fecha_pago)}` : x.estatus;
   return `<div class="row ${x.estatus === 'cancelada' ? 'canc' : ''}" data-ing="${x.id}"><div class="ic">${EST[x.estatus]}</div>
     <div class="tx"><div>${esc(x.cliente_nombre || x.cliente_rfc)}</div><small>${esc(folioDe(x))} · ${fdia(x.fecha)} · ${st}</small></div>
@@ -452,8 +469,12 @@ $('#i-estatus').addEventListener('click', (e) => { const b = e.target.closest('b
 async function openIngreso(id) {
   const x = (await ingresosRows()).find((r) => r.id === id); if (!x) return;
   S.isheet = { x };
-  $('#i-title').textContent = 'Factura ' + folioDe(x);
-  $('#i-info').innerHTML = `<div class="card icard"><b>${esc(x.cliente_nombre || '')}</b><div class="muted small">${esc(x.cliente_rfc || '')} · ${fdia(x.fecha)} · ${esc(x.metodo_pago || '')}</div>
+  const nomina = x.tipo === 'nomina';
+  $('#i-estatus').classList.toggle('hidden', nomina);
+  $('#i-title').textContent = nomina ? 'Recibo de pensión' : 'Factura ' + folioDe(x);
+  $('#i-info').innerHTML = nomina ? `<div class="card icard"><b>${esc(x.cliente_nombre || '')}</b><div class="muted small">Recibo ${esc(x.folio || '')} · ${esc(x.concepto || '')}</div>
+    ${linea('Pensión bruta', x.subtotal)}${Number(x.descuento) ? linea('Deducciones del IMSS', -x.descuento) : ''}${Number(x.ret_isr) ? linea('ISR retenido', -x.ret_isr) : ''}
+    ${linea('Depositado', x.total, 'sep')}<div class="muted small">Exento: ${fmt(x.exento)}</div></div>` : `<div class="card icard"><b>${esc(x.cliente_nombre || '')}</b><div class="muted small">${esc(x.cliente_rfc || '')} · ${fdia(x.fecha)} · ${esc(x.metodo_pago || '')}</div>
     <div class="muted small">${esc(x.concepto || '')}</div>
     ${linea('Subtotal', x.subtotal)}${linea('IVA', x.iva)}${linea('ISR retenido', -x.ret_isr)}${linea('IVA retenido', -x.ret_iva)}${linea('Total', x.total, 'sep')}</div>`;
   $('#i-fpago').value = x.fecha_pago || '';
@@ -502,11 +523,29 @@ async function importIngreso(f, file) {
   return { file: file.name, msg: `💰 Ingreso ${folioDe(f)}: ${f.recNombre} ${fmt(f.total)} · por cobrar (tócala al pagarte)`, ing: data.id };
 }
 
+async function importNomina(f, file) {
+  if (!f.uuid || !f.nomina) return { file: file.name, msg: '❌ Recibo de nómina sin timbre o sin complemento' };
+  const { data: dup } = await sb.from('ingresos').select('id').eq('cfdi_uuid', f.uuid).maybeSingle();
+  if (dup) return { file: file.name, msg: `✓ Ya estaba: recibo de ${f.nombre}`, ing: dup.id };
+  const n = f.nomina, fp = n.fechaPago || f.fecha, mes = n.fin || fp;
+  const esIMSS = /SEGURO SOCIAL/i.test(f.nombre);
+  const row = {
+    cfdi_uuid: f.uuid, tipo: 'nomina', serie: f.serie || null, folio: f.folio || null, fecha: fp, cliente_rfc: f.rfc, cliente_nombre: f.nombre,
+    concepto: `${esIMSS ? 'Pensión IMSS' : 'Nómina'} ${MESES[+mes.slice(5, 7) - 1]} ${mes.slice(0, 4)}`,
+    subtotal: f.subtotal, descuento: f.descuento, iva: 0, ret_isr: r2(n.isr), ret_iva: 0, total: f.total, exento: r2(n.exento),
+    estatus: 'pagada', fecha_pago: fp, notas: n.otrasDed ? 'Deducciones: ' + n.otrasDed : null,
+  };
+  const { data, error } = await sb.from('ingresos').insert(row).select('id').single();
+  if (error) return { file: file.name, msg: '❌ ' + error.message };
+  S.ingresos = null;
+  return { file: file.name, msg: `🏛️ ${row.concepto}: depositado ${fmt(f.total)} (bruta ${fmt(f.subtotal)})`, ing: data.id };
+}
+
 $('#btn-icsv').addEventListener('click', async () => {
   const y = $('#i-anio').value, rows = (await ingresosRows()).filter((x) => x.fecha.startsWith(y) || x.fecha_pago?.startsWith(y));
-  const head = ['Folio', 'Fecha', 'Cliente', 'RFC', 'Concepto', 'Subtotal', 'IVA', 'Ret ISR', 'Ret IVA', 'Total', 'Método', 'Estatus', 'Fecha pago', 'Notas', 'UUID'];
+  const head = ['Tipo', 'Folio', 'Fecha', 'Cliente', 'RFC', 'Concepto', 'Subtotal', 'IVA', 'Ret ISR', 'Ret IVA', 'Total', 'Método', 'Estatus', 'Fecha pago', 'Exento', 'Notas', 'UUID'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = rows.slice().reverse().map((x) => [folioDe(x), x.fecha, x.cliente_nombre, x.cliente_rfc, x.concepto, x.subtotal, x.iva, x.ret_isr, x.ret_iva, x.total, x.metodo_pago, x.estatus, x.fecha_pago, x.notas, x.cfdi_uuid].map(q).join(','));
+  const lines = rows.slice().reverse().map((x) => [x.tipo === 'nomina' ? 'Pensión/nómina' : 'Honorarios', folioDe(x), x.fecha, x.cliente_nombre, x.cliente_rfc, x.concepto, x.subtotal, x.iva, x.ret_isr, x.ret_iva, x.total, x.metodo_pago, x.estatus, x.fecha_pago, x.exento, x.notas, x.cfdi_uuid].map(q).join(','));
   const blob = new Blob(['﻿' + [head.map(q).join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ingresos-${y}.csv`; a.click();
 });
@@ -533,6 +572,13 @@ function parseCfdi(text) {
   }
   const conceptos = kids(root, 'Conceptos').flatMap((x) => kids(x, 'Concepto')).map((c) => at(c, 'Descripcion').trim());
   const tfd = doc.getElementsByTagNameNS('*', 'TimbreFiscalDigital')[0];
+  const nomEl = doc.getElementsByTagNameNS('*', 'Nomina')[0];
+  const nomina = nomEl ? {
+    fechaPago: at(nomEl, 'FechaPago').slice(0, 10), fin: at(nomEl, 'FechaFinalPago').slice(0, 10),
+    isr: [...doc.getElementsByTagNameNS('*', 'Deduccion')].filter((d) => at(d, 'TipoDeduccion') === '002').reduce((s, d) => s + (+at(d, 'Importe') || 0), 0),
+    otrasDed: [...doc.getElementsByTagNameNS('*', 'Deduccion')].filter((d) => at(d, 'TipoDeduccion') !== '002').map((d) => `${at(d, 'Concepto').toLowerCase()} ${fmt(at(d, 'Importe'))}`).join('; '),
+    exento: [...doc.getElementsByTagNameNS('*', 'Percepciones')].reduce((s, p) => s + (+at(p, 'TotalExento') || 0), 0),
+  } : null;
   const pagos = [...doc.getElementsByTagNameNS('*', 'Pago')].flatMap((p) => [...p.getElementsByTagNameNS('*', 'DoctoRelacionado')]
     .map((d) => ({ uuid: at(d, 'IdDocumento').toLowerCase(), fecha: at(p, 'FechaPago').slice(0, 10) })));
   return {
@@ -540,7 +586,7 @@ function parseCfdi(text) {
     subtotal: +at(root, 'SubTotal') || 0, descuento: +at(root, 'Descuento') || 0, total: +at(root, 'Total') || 0,
     forma: at(root, 'FormaPago'), metodo: at(root, 'MetodoPago'), uso: at(rc, 'UsoCFDI'),
     rfc: at(em, 'Rfc'), nombre: at(em, 'Nombre'), recRfc: at(rc, 'Rfc'), recNombre: at(rc, 'Nombre'),
-    serie: at(root, 'Serie'), folio: at(root, 'Folio'), pagos, iva: r2(iva), ieps: r2(ieps), retIsr: r2(retIsr), retIva: r2(retIva),
+    serie: at(root, 'Serie'), folio: at(root, 'Folio'), pagos, nomina, iva: r2(iva), ieps: r2(ieps), retIsr: r2(retIsr), retIva: r2(retIva),
     conceptos: conceptos.join(' · ').slice(0, 300), uuid: at(tfd, 'UUID').toLowerCase(),
   };
 }
@@ -550,6 +596,7 @@ async function importXml(file) {
   let f;
   try { f = parseCfdi(await file.text()); } catch (e) { return { file: file.name, msg: '❌ ' + e.message }; }
   if (f.rfc === MI_RFC) return importIngreso(f, file);
+  if (f.tipo === 'N' && f.recRfc === MI_RFC) return importNomina(f, file);
   if (f.tipo === 'P' || f.tipo === 'N') return { file: file.name, msg: `↪︎ ${f.tipo === 'P' ? 'Complemento de pago' : 'Nómina'}: no es gasto` };
   if (!f.uuid) return { file: file.name, msg: '❌ Sin timbre fiscal (UUID)' };
   const { data: dup } = await sb.from('gastos').select('id').eq('cfdi_uuid', f.uuid).maybeSingle();
