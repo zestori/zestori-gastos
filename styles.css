@@ -108,3 +108,19 @@ summary { color: var(--green); font-size: 15px; padding: 6px 0; }
 .pick-grid button { text-align: left; font: inherit; font-size: 14px; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 
 .toast { position: fixed; left: 50%; bottom: calc(90px + var(--safe-b)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 18px; border-radius: 24px; font-size: 15px; z-index: 30; max-width: 90vw; text-align: center; }
+
+/* ingresos */
+.icard h3 { font-size: 16px; }
+.icard .ln { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+.icard .ln.big { font-size: 18px; font-weight: 700; }
+.icard .ln.sep { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; font-weight: 600; }
+.decl { border-color: var(--green); }
+.small { font-size: 12px; margin: 8px 0 0; }
+.itable { font-size: 13px; font-variant-numeric: tabular-nums; }
+.itable .th, .itable .tr { display: grid; grid-template-columns: 2.6em 1fr 1fr 1fr 1fr; gap: 4px; padding: 6px 0; text-align: right; }
+.itable .th span:first-child, .itable .tr span:first-child { text-align: left; }
+.itable .th { color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--line); }
+.itable .tr { border-bottom: 1px solid var(--line); }
+.itable .tr.tot { font-weight: 700; border-bottom: 0; }
+.row.canc .tx div, .row.canc .amt { text-decoration: line-through; opacity: .55; }
+.seg button { font-size: 14px; }

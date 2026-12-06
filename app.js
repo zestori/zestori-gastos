@@ -17,7 +17,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const num = (s) => { const v = parseFloat(String(s ?? '').replace(/[$,\s]/g, '')); return isNaN(v) ? null : v; };
 const r2 = (n) => Math.round(n * 100) / 100;
 
-const S = { cats: {}, subs: {}, subList: [], provs: {}, provByName: {}, yearRows: null, sheet: null, rSel: null };
+const S = { cats: {}, subs: {}, subList: [], provs: {}, provByName: {}, yearRows: null, sheet: null, rSel: null, ingresos: null, isheet: null };
 
 // ---------- utilidades ----------
 function toast(msg, ms = 2200) {
@@ -66,7 +66,7 @@ async function boot() {
   try { await loadCatalogs(); } catch (e) { return showLogin(e.message); }
   if (!S.subList.length) return showLogin('Esta cuenta no tiene acceso a los gastos.');
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
-  showSync(); flushQueue(); renderQuick(); renderToday(); initFilters();
+  showSync(); flushQueue(); renderQuick(); renderToday(); initFilters(); initIngresos();
 }
 function showLogin(msg = '') {
   $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
@@ -100,7 +100,7 @@ async function loadCatalogs() {
 
 // ---------- pestañas ----------
 let currentTab = 'capturar';
-const TITLES = { capturar: 'Capturar', gastos: 'Gastos', reportes: 'Reportes', facturas: 'Facturas' };
+const TITLES = { capturar: 'Capturar', gastos: 'Gastos', reportes: 'Reportes', ingresos: 'Ingresos', facturas: 'Facturas' };
 document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => {
   currentTab = b.dataset.tab;
   document.querySelectorAll('.tabbar button').forEach((x) => x.classList.toggle('active', x === b));
@@ -112,6 +112,7 @@ function refreshCurrent() {
   if (currentTab === 'capturar') renderToday();
   if (currentTab === 'gastos') renderGastos();
   if (currentTab === 'reportes') renderReportes();
+  if (currentTab === 'ingresos') renderIngresos();
 }
 
 // ---------- capturar ----------
@@ -336,6 +337,164 @@ $('#r-cats').addEventListener('click', (e) => {
   const id = +b.dataset.cat; S.rSel = S.rSel?.cat === id && !S.rSel.sub ? null : { cat: id }; renderReportes();
 });
 
+// ---------- ingresos (facturas emitidas) ----------
+const MI_RFC = 'LIOJ600329AGA';
+const ICOLS = 'id,cfdi_uuid,serie,folio,fecha,cliente_rfc,cliente_nombre,concepto,subtotal,iva,ret_isr,ret_iva,total,metodo_pago,estatus,fecha_pago,notas';
+const EST = { pagada: '✅', pendiente: '⏳', cancelada: '✖️' };
+const MESES_L = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const fdia = (d) => d ? new Date(d + 'T12:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : '';
+const folioDe = (x) => [x.serie, x.folio].filter(Boolean).join('-') || 'S/F';
+
+function initIngresos() {
+  const now = new Date();
+  // Las declaraciones vencen el 17: hasta esa fecha se muestra el mes anterior.
+  const ref = now.getDate() <= 17 ? new Date(now.getFullYear(), now.getMonth() - 1, 1) : now;
+  $('#i-mes').innerHTML = '<option value="0">Todo el año</option>' + MESES_L.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('');
+  const y = now.getFullYear();
+  $('#i-anio').innerHTML = [y, y - 1].map((v) => `<option>${v}</option>`).join('');
+  $('#i-mes').value = ref.getMonth() + 1; $('#i-anio').value = ref.getFullYear();
+}
+$('#i-mes').addEventListener('change', renderIngresos);
+$('#i-anio').addEventListener('change', renderIngresos);
+
+async function ingresosRows() {
+  if (!S.ingresos) S.ingresos = await fetchAll(() => sb.from('ingresos').select(ICOLS).order('fecha', { ascending: false }).order('folio', { ascending: false }));
+  return S.ingresos;
+}
+const tot = (arr, f) => arr.reduce((s, x) => s + Number(x[f] || 0), 0);
+function bloque(arr) {
+  return { n: arr.length, sub: tot(arr, 'subtotal'), iva: tot(arr, 'iva'), isr: tot(arr, 'ret_isr'), riva: tot(arr, 'ret_iva'), total: tot(arr, 'total') };
+}
+const linea = (l, v, cls = '') => `<div class="ln ${cls}"><span>${l}</span><span>${fmt(v)}</span></div>`;
+
+async function renderIngresos() {
+  const rows = await ingresosRows(), gs = await yearRows();
+  const y = $('#i-anio').value, m = +$('#i-mes').value;
+  const pre = m ? `${y}-${String(m).padStart(2, '0')}` : y;
+  const nombre = m ? `${MESES_L[m - 1].toLowerCase()} ${y}` : y;
+  const vig = rows.filter((x) => x.estatus !== 'cancelada');
+  const fact = bloque(vig.filter((x) => x.fecha.startsWith(pre)));
+  const cob = bloque(rows.filter((x) => x.estatus === 'pagada' && x.fecha_pago?.startsWith(pre)));
+  const canc = rows.filter((x) => x.estatus === 'cancelada' && x.fecha.startsWith(pre)).length;
+  const ivaGastos = gs.filter((g) => g.fecha.startsWith(pre) && g.negocio === 'Zestori' && g.tiene_factura).reduce((s, g) => s + Number(g.iva), 0);
+
+  let html = `<div class="card icard decl"><h3>Para tu declaración · ${esc(nombre)}</h3><p class="muted">Lo que te pagaron en el periodo (base de flujo de efectivo).</p>
+    ${linea('Ingresos cobrados (sin IVA)', cob.sub, 'big')}
+    ${linea('IVA cobrado (trasladado)', cob.iva)}
+    ${linea('ISR que te retuvieron', cob.isr)}
+    ${linea('IVA que te retuvieron', cob.riva)}
+    ${linea('IVA cobrado menos retenido', cob.iva - cob.riva, 'sep')}
+    ${linea('Depositado en tu cuenta', cob.total)}
+    <p class="muted small">${cob.n} factura(s) cobrada(s). Referencia: IVA de gastos Zestori con factura en el periodo ${fmt(ivaGastos)}.</p></div>`;
+  if (m) {
+    const acum = bloque(rows.filter((x) => x.estatus === 'pagada' && x.fecha_pago >= `${y}-01-01` && x.fecha_pago <= `${pre}-31`));
+    html += `<div class="card icard"><h3>Acumulado enero–${MESES_L[m - 1].toLowerCase()}</h3>
+      ${linea('Ingresos cobrados', acum.sub)}${linea('ISR retenido', acum.isr)}${linea('IVA retenido', acum.riva)}</div>`;
+  }
+  html += `<div class="card icard"><h3>Facturado en ${esc(nombre)}</h3><p class="muted">Por fecha de emisión, sin canceladas.</p>
+    ${linea('Subtotal', fact.sub)}${linea('IVA', fact.iva)}${linea('ISR retenido', fact.isr)}${linea('IVA retenido', fact.riva)}
+    ${linea('Total a recibir', fact.total, 'sep')}
+    <p class="muted small">${fact.n} factura(s)${canc ? ` · ${canc} cancelada(s)` : ''}</p></div>`;
+  if (!m) {
+    const meses = [...Array(12)].map((_, i) => `${y}-${String(i + 1).padStart(2, '0')}`);
+    html += `<div class="card icard"><h3>Mes por mes · ${y}</h3><div class="itable"><div class="th"><span>Mes</span><span>Facturado</span><span>Cobrado</span><span>ISR ret.</span><span>IVA ret.</span></div>
+      ${meses.map((mm, i) => {
+        const f = bloque(vig.filter((x) => x.fecha.startsWith(mm))), c = bloque(rows.filter((x) => x.estatus === 'pagada' && x.fecha_pago?.startsWith(mm)));
+        if (!f.n && !c.n) return '';
+        return `<div class="tr" data-mes="${i + 1}"><span>${MESES[i]}</span><span>${fmt0(f.sub)}</span><span>${fmt0(c.sub)}</span><span>${fmt0(c.isr)}</span><span>${fmt0(c.riva)}</span></div>`;
+      }).join('')}
+      <div class="tr tot"><span>Total</span><span>${fmt0(fact.sub)}</span><span>${fmt0(cob.sub)}</span><span>${fmt0(cob.isr)}</span><span>${fmt0(cob.riva)}</span></div></div>
+      <p class="muted small">Facturado y cobrado sin IVA. Toca un mes para verlo.</p></div>`;
+  }
+  $('#i-resumen').innerHTML = html;
+
+  const pend = rows.filter((x) => x.estatus === 'pendiente').sort((a, b) => a.fecha.localeCompare(b.fecha));
+  $('#i-pend').innerHTML = pend.length ? `<div class="card pend"><h3>⏳ Por cobrar (${pend.length}) · ${fmt(tot(pend, 'total'))}</h3>
+    <p class="muted">Tócala para marcarla como pagada o cancelada.</p><div class="list">${pend.map(irowHtml).join('')}</div></div>` : '';
+  const lista = rows.filter((x) => x.fecha.startsWith(pre));
+  $('#i-list-title').textContent = `Facturas emitidas · ${nombre}`;
+  $('#i-list').innerHTML = lista.map(irowHtml).join('') || '<div class="row muted">Sin facturas emitidas</div>';
+}
+function irowHtml(x) {
+  const st = x.estatus === 'pagada' ? `pagada ${fdia(x.fecha_pago)}` : x.estatus;
+  return `<div class="row ${x.estatus === 'cancelada' ? 'canc' : ''}" data-ing="${x.id}"><div class="ic">${EST[x.estatus]}</div>
+    <div class="tx"><div>${esc(x.cliente_nombre || x.cliente_rfc)}</div><small>${esc(folioDe(x))} · ${fdia(x.fecha)} · ${st}</small></div>
+    <div class="amt">${fmt(x.total)}<small>sin IVA ${fmt(x.subtotal)}</small></div></div>`;
+}
+$('#i-resumen').addEventListener('click', (e) => { const r = e.target.closest('[data-mes]'); if (r) { $('#i-mes').value = r.dataset.mes; renderIngresos(); window.scrollTo(0, 0); } });
+['#i-list', '#i-pend', '#xml-result'].forEach((s) => $(s).addEventListener('click', (e) => {
+  const r = e.target.closest('[data-ing]'); if (r) openIngreso(r.dataset.ing);
+}));
+
+function setEstatus(v) {
+  S.isheet.estatus = v;
+  document.querySelectorAll('#i-estatus button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  $('#i-fpago-l').classList.toggle('hidden', v !== 'pagada');
+  if (v === 'pagada' && !$('#i-fpago').value) $('#i-fpago').value = S.isheet.x.metodo_pago === 'PUE' ? S.isheet.x.fecha : today();
+}
+$('#i-estatus').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setEstatus(b.dataset.v); });
+async function openIngreso(id) {
+  const x = (await ingresosRows()).find((r) => r.id === id); if (!x) return;
+  S.isheet = { x };
+  $('#i-title').textContent = 'Factura ' + folioDe(x);
+  $('#i-info').innerHTML = `<div class="card icard"><b>${esc(x.cliente_nombre || '')}</b><div class="muted small">${esc(x.cliente_rfc || '')} · ${fdia(x.fecha)} · ${esc(x.metodo_pago || '')}</div>
+    <div class="muted small">${esc(x.concepto || '')}</div>
+    ${linea('Subtotal', x.subtotal)}${linea('IVA', x.iva)}${linea('ISR retenido', -x.ret_isr)}${linea('IVA retenido', -x.ret_iva)}${linea('Total', x.total, 'sep')}</div>`;
+  $('#i-fpago').value = x.fecha_pago || '';
+  $('#i-notas').value = x.notas || '';
+  setEstatus(x.estatus);
+  $('#isheet').classList.remove('hidden');
+}
+$('#isheet-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const { x, estatus } = S.isheet;
+  const fecha_pago = estatus === 'pagada' ? $('#i-fpago').value : null;
+  if (estatus === 'pagada' && !fecha_pago) return toast('Pon la fecha de pago');
+  if (estatus === 'cancelada' && x.estatus !== 'cancelada' && !confirm(`¿Marcar ${folioDe(x)} como cancelada? Ya no contará en ingresos.`)) return;
+  const upd = { estatus, fecha_pago, notas: $('#i-notas').value.trim() || null, actualizado_en: new Date().toISOString() };
+  const { error } = await sb.from('ingresos').update(upd).eq('id', x.id);
+  if (error) return toast('Error: ' + error.message, 4000);
+  Object.assign(x, upd);
+  $('#isheet').classList.add('hidden');
+  toast(`${EST[estatus]} ${folioDe(x)} ${estatus}`);
+  renderIngresos();
+});
+
+async function importIngreso(f, file) {
+  if (f.tipo === 'P') {
+    const out = [];
+    for (const p of f.pagos) {
+      const { data, error } = await sb.from('ingresos').update({ estatus: 'pagada', fecha_pago: p.fecha, actualizado_en: new Date().toISOString() })
+        .eq('cfdi_uuid', p.uuid).neq('estatus', 'cancelada').select('id,serie,folio');
+      if (error) return { file: file.name, msg: '❌ ' + error.message };
+      out.push(data?.[0] ? `✅ ${folioDe(data[0])} pagada el ${fdia(p.fecha)}` : `⚠️ No encontré la factura ${p.uuid.slice(0, 8)}… (súbela primero)`);
+    }
+    S.ingresos = null;
+    return { file: file.name, msg: out.join(' · ') || '⚠️ Complemento sin documentos relacionados' };
+  }
+  if (f.tipo !== 'I') return { file: file.name, msg: `↪︎ Comprobante tipo ${f.tipo} emitido por ti: no se registró` };
+  const { data: dup } = await sb.from('ingresos').select('id').eq('cfdi_uuid', f.uuid).maybeSingle();
+  if (dup) return { file: file.name, msg: `✓ Ya estaba: ingreso ${folioDe(f)} ${fmt(f.total)}`, ing: dup.id };
+  const row = {
+    cfdi_uuid: f.uuid, serie: f.serie || null, folio: f.folio || null, fecha: f.fecha, cliente_rfc: f.recRfc, cliente_nombre: f.recNombre,
+    concepto: f.conceptos, subtotal: f.subtotal, descuento: f.descuento, iva: f.iva, ret_isr: f.retIsr, ret_iva: f.retIva, total: f.total,
+    metodo_pago: f.metodo, forma_pago: f.forma, estatus: 'pendiente',
+  };
+  const { data, error } = await sb.from('ingresos').insert(row).select('id').single();
+  if (error) return { file: file.name, msg: '❌ ' + error.message };
+  S.ingresos = null;
+  return { file: file.name, msg: `💰 Ingreso ${folioDe(f)}: ${f.recNombre} ${fmt(f.total)} · por cobrar (tócala al pagarte)`, ing: data.id };
+}
+
+$('#btn-icsv').addEventListener('click', async () => {
+  const y = $('#i-anio').value, rows = (await ingresosRows()).filter((x) => x.fecha.startsWith(y) || x.fecha_pago?.startsWith(y));
+  const head = ['Folio', 'Fecha', 'Cliente', 'RFC', 'Concepto', 'Subtotal', 'IVA', 'Ret ISR', 'Ret IVA', 'Total', 'Método', 'Estatus', 'Fecha pago', 'Notas', 'UUID'];
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = rows.slice().reverse().map((x) => [folioDe(x), x.fecha, x.cliente_nombre, x.cliente_rfc, x.concepto, x.subtotal, x.iva, x.ret_isr, x.ret_iva, x.total, x.metodo_pago, x.estatus, x.fecha_pago, x.notas, x.cfdi_uuid].map(q).join(','));
+  const blob = new Blob(['﻿' + [head.map(q).join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ingresos-${y}.csv`; a.click();
+});
+
 // ---------- facturas XML ----------
 function parseCfdi(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -358,11 +517,14 @@ function parseCfdi(text) {
   }
   const conceptos = kids(root, 'Conceptos').flatMap((x) => kids(x, 'Concepto')).map((c) => at(c, 'Descripcion').trim());
   const tfd = doc.getElementsByTagNameNS('*', 'TimbreFiscalDigital')[0];
+  const pagos = [...doc.getElementsByTagNameNS('*', 'Pago')].flatMap((p) => [...p.getElementsByTagNameNS('*', 'DoctoRelacionado')]
+    .map((d) => ({ uuid: at(d, 'IdDocumento').toLowerCase(), fecha: at(p, 'FechaPago').slice(0, 10) })));
   return {
     tipo: at(root, 'TipoDeComprobante'), fecha: at(root, 'Fecha').slice(0, 10),
     subtotal: +at(root, 'SubTotal') || 0, descuento: +at(root, 'Descuento') || 0, total: +at(root, 'Total') || 0,
     forma: at(root, 'FormaPago'), metodo: at(root, 'MetodoPago'), uso: at(rc, 'UsoCFDI'),
-    rfc: at(em, 'Rfc'), nombre: at(em, 'Nombre'), iva: r2(iva), ieps: r2(ieps), retIsr: r2(retIsr), retIva: r2(retIva),
+    rfc: at(em, 'Rfc'), nombre: at(em, 'Nombre'), recRfc: at(rc, 'Rfc'), recNombre: at(rc, 'Nombre'),
+    serie: at(root, 'Serie'), folio: at(root, 'Folio'), pagos, iva: r2(iva), ieps: r2(ieps), retIsr: r2(retIsr), retIva: r2(retIva),
     conceptos: conceptos.join(' · ').slice(0, 300), uuid: at(tfd, 'UUID').toLowerCase(),
   };
 }
@@ -371,6 +533,7 @@ const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDat
 async function importXml(file) {
   let f;
   try { f = parseCfdi(await file.text()); } catch (e) { return { file: file.name, msg: '❌ ' + e.message }; }
+  if (f.rfc === MI_RFC) return importIngreso(f, file);
   if (f.tipo === 'P' || f.tipo === 'N') return { file: file.name, msg: `↪︎ ${f.tipo === 'P' ? 'Complemento de pago' : 'Nómina'}: no es gasto` };
   if (!f.uuid) return { file: file.name, msg: '❌ Sin timbre fiscal (UUID)' };
   const { data: dup } = await sb.from('gastos').select('id').eq('cfdi_uuid', f.uuid).maybeSingle();
@@ -417,7 +580,7 @@ $('#xml-input').addEventListener('change', async (e) => {
   const out = [];
   for (const file of files) out.push(await importXml(file));
   e.target.value = '';
-  $('#xml-result').innerHTML = out.map((r) => `<div class="row" data-id="${r.id || ''}"><div class="tx"><div>${esc(r.msg)}</div><small>${esc(r.file)}</small></div></div>`).join('');
+  $('#xml-result').innerHTML = out.map((r) => `<div class="row" ${r.ing ? `data-ing="${r.ing}"` : `data-id="${r.id || ''}"`}><div class="tx"><div>${esc(r.msg)}</div><small>${esc(r.file)}</small></div></div>`).join('');
   S.yearRows = null; await loadCatalogs();
 });
 

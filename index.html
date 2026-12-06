@@ -74,10 +74,22 @@
       <div id="r-trend" class="trend"></div>
     </section>
 
+    <section id="tab-ingresos" class="tab hidden">
+      <div class="filters">
+        <select id="i-mes"></select>
+        <select id="i-anio"></select>
+      </div>
+      <div id="i-resumen"></div>
+      <div id="i-pend"></div>
+      <h3 class="section-title" id="i-list-title">Facturas emitidas</h3>
+      <div id="i-list" class="list"></div>
+      <button id="btn-icsv" class="btn ghost wide">Descargar CSV de ingresos</button>
+    </section>
+
     <section id="tab-facturas" class="tab hidden">
       <div class="card">
         <h3>Subir facturas (XML)</h3>
-        <p class="muted">Elige uno o varios XML del CFDI (desde Archivos o Mail). La app toma el IVA exacto, liga la factura con el gasto que ya capturaste y clasifica por proveedor.</p>
+        <p class="muted">Elige uno o varios XML del CFDI (desde Archivos o Mail). Las que recibes se registran como gasto con el IVA exacto. Las que tú emites van a Ingresos, y sus complementos de pago las marcan como pagadas.</p>
         <label class="btn primary wide file-btn">Elegir XML…
           <input id="xml-input" type="file" accept=".xml,text/xml,application/xml" multiple hidden>
         </label>
@@ -96,6 +108,7 @@
       <button data-tab="capturar" class="active"><span>➕</span>Capturar</button>
       <button data-tab="gastos"><span>📋</span>Gastos</button>
       <button data-tab="reportes"><span>📊</span>Reportes</button>
+      <button data-tab="ingresos"><span>💰</span>Ingresos</button>
       <button data-tab="facturas"><span>🧾</span>Facturas</button>
     </nav>
   </main>
@@ -131,6 +144,26 @@
       </details>
       <div id="s-revisar" class="warn hidden"></div>
       <button type="button" id="s-delete" class="btn danger wide hidden">Eliminar gasto</button>
+    </form>
+  </div>
+
+  <!-- Factura emitida -->
+  <div id="isheet" class="sheet hidden">
+    <div class="sheet-bg" data-close></div>
+    <form id="isheet-form" class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn link" data-close>Cancelar</button>
+        <strong id="i-title">Factura</strong>
+        <button type="submit" class="btn link strong">Guardar</button>
+      </div>
+      <div id="i-info"></div>
+      <div class="seg" id="i-estatus">
+        <button type="button" data-v="pagada">✅ Pagada</button>
+        <button type="button" data-v="pendiente">⏳ Pendiente</button>
+        <button type="button" data-v="cancelada">✖️ Cancelada</button>
+      </div>
+      <label id="i-fpago-l">Fecha de pago<input id="i-fpago" type="date"></label>
+      <label>Notas<input id="i-notas" placeholder="Opcional"></label>
     </form>
   </div>
 
