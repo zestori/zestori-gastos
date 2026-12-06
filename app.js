@@ -238,7 +238,7 @@ async function openById(id) {
   const { data } = await sb.from('gastos').select(COLS).eq('id', id).single();
   if (data) openSheet({ gasto: data });
 }
-['#today-list', '#gastos-list', '#pend-box', '#xml-result'].forEach((s) => $(s).addEventListener('click', (e) => {
+['#today-list', '#gastos-list', '#pend-box', '#xml-result', '#i-xml-result'].forEach((s) => $(s).addEventListener('click', (e) => {
   const r = e.target.closest('.row[data-id]'); if (r && r.dataset.id) openById(r.dataset.id);
 }));
 
@@ -268,9 +268,16 @@ async function renderGastos() {
   const [rows, pend] = await Promise.all([fetchAll(q), sb.from('gastos').select(COLS).not('revisar', 'is', null).order('fecha')]);
   const pr = pend.data || [];
   $('#pend-box').innerHTML = pr.length ? `<div class="card pend"><h3>⚠️ Por revisar (${pr.length})</h3><p class="muted">No cuentan en reportes hasta que los revises.</p><div class="list">${pr.map(rowHtml).join('')}</div></div>` : '';
-  const ok = rows.filter((g) => !g.revisar);
-  const tot = ok.reduce((s, g) => s + Number(g.total), 0), sinF = ok.filter((g) => !g.tiene_factura).length;
-  $('#gastos-sum').innerHTML = `<span>${ok.length} gastos · ${sinF} sin factura</span><b>${fmt(tot)}</b>`;
+  const ok = rows.filter((g) => !g.revisar), sumF = (arr, f) => arr.reduce((s, g) => s + Number(g[f] || 0), 0);
+  const conF = ok.filter((g) => g.tiene_factura), sinF = ok.filter((g) => !g.tiene_factura);
+  const [yy, mm] = ($('#f-mes').value || today().slice(0, 7)).split('-'), neg = $('#f-negocio').value;
+  const porNeg = neg ? '' : ['Zestori', 'Personal'].map((n) => linea(n, sumF(ok.filter((g) => g.negocio === n), 'total'), 'sub')).join('');
+  $('#gastos-sum').innerHTML = `<div class="card icard"><h3>Gastos${neg ? ' ' + neg : ''} · ${MESES_L[+mm - 1].toLowerCase()} ${yy}</h3>
+    ${linea('Gasto sin IVA', sumF(ok, 'subtotal'))}
+    ${linea('IVA pagado (con factura)', sumF(conF, 'iva'))}
+    ${sinF.length ? linea('IVA estimado (sin factura)', sumF(sinF, 'iva')) : ''}
+    ${linea('Total del mes', sumF(ok, 'total'), 'sep big')}${porNeg}
+    <p class="muted small">${ok.length} gastos · ${conF.length} con factura · ${sinF.length} sin factura${rows.length > ok.length ? ` · ${rows.length - ok.length} por revisar (no suman)` : ''}</p></div>`;
   let html = '', day = '';
   for (const g of rows) {
     if (g.fecha !== day) { day = g.fecha; const d = new Date(day + 'T12:00'); html += `<div class="day">${d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</div>`; }
@@ -285,7 +292,7 @@ $('#r-negocio').addEventListener('change', () => { S.rSel = null; renderReportes
 async function yearRows() {
   if (S.yearRows) return S.yearRows;
   const y = new Date().getFullYear() - 1;
-  S.yearRows = await fetchAll(() => sb.from('gastos').select('fecha,negocio,subcategoria_id,total,iva,tiene_factura').is('revisar', null).gte('fecha', `${y}-01-01`).order('id'));
+  S.yearRows = await fetchAll(() => sb.from('gastos').select('fecha,negocio,subcategoria_id,subtotal,total,iva,tiene_factura').is('revisar', null).gte('fecha', `${y}-01-01`).order('id'));
   return S.yearRows;
 }
 async function renderReportes() {
@@ -302,6 +309,15 @@ async function renderReportes() {
     ['IVA sin factura (est.)', sum(per.filter((g) => !g.tiene_factura), 'iva')],
     neg === 'Zestori' ? ['Gastos', per.length] : null,
   ].filter(Boolean);
+  const ing = await ingresosRows();
+  const cob = bloque(ing.filter((x) => x.estatus === 'pagada' && x.fecha_pago >= a && x.fecha_pago <= b));
+  const facI = bloque(ing.filter((x) => x.estatus !== 'cancelada' && x.fecha >= a && x.fecha <= b));
+  const gSin = sum(per, 'subtotal'), neto = cob.sub - gSin;
+  $('#r-ing').innerHTML = `<div class="card icard decl"><h3>Ingresos y neto</h3>
+    ${linea('Ingresos cobrados (sin IVA)', cob.sub)}
+    ${linea(`Gastos ${neg || 'totales'} (sin IVA)`, -gSin)}
+    ${linea('Ingreso neto', neto, `sep big ${neto < 0 ? 'neg' : ''}`)}
+    <p class="muted small">Facturado en el periodo ${fmt(facI.sub)} sin IVA · Depositado después de retenciones ${fmt(cob.total)}</p></div>`;
   $('#r-kpis').innerHTML = k.map(([l, v]) => `<div class="kpi"><small>${l}</small><b>${l === 'Gastos' ? v : fmt0(v)}</b></div>`).join('');
 
   const cats = {};
@@ -422,7 +438,7 @@ function irowHtml(x) {
     <div class="amt">${fmt(x.total)}<small>sin IVA ${fmt(x.subtotal)}</small></div></div>`;
 }
 $('#i-resumen').addEventListener('click', (e) => { const r = e.target.closest('[data-mes]'); if (r) { $('#i-mes').value = r.dataset.mes; renderIngresos(); window.scrollTo(0, 0); } });
-['#i-list', '#i-pend', '#xml-result'].forEach((s) => $(s).addEventListener('click', (e) => {
+['#i-list', '#i-pend', '#xml-result', '#i-xml-result'].forEach((s) => $(s).addEventListener('click', (e) => {
   const r = e.target.closest('[data-ing]'); if (r) openIngreso(r.dataset.ing);
 }));
 
@@ -574,15 +590,18 @@ async function importXml(file) {
   if (error) return { file: file.name, msg: '❌ ' + error.message };
   return { file: file.name, msg: row.revisar ? `⚠️ Nueva, por clasificar: ${f.nombre} ${fmt(f.total)}` : `➕ Nueva: ${f.nombre} ${fmt(f.total)} → ${subName(row.subcategoria_id)}`, id: data.id };
 }
-$('#xml-input').addEventListener('change', async (e) => {
+async function subirXml(e, res) {
   const files = [...e.target.files]; if (!files.length) return;
-  $('#xml-result').innerHTML = `<div class="row muted">Procesando ${files.length} archivo(s)…</div>`;
+  $(res).innerHTML = `<div class="row muted">Procesando ${files.length} archivo(s)…</div>`;
   const out = [];
   for (const file of files) out.push(await importXml(file));
   e.target.value = '';
-  $('#xml-result').innerHTML = out.map((r) => `<div class="row" ${r.ing ? `data-ing="${r.ing}"` : `data-id="${r.id || ''}"`}><div class="tx"><div>${esc(r.msg)}</div><small>${esc(r.file)}</small></div></div>`).join('');
-  S.yearRows = null; await loadCatalogs();
-});
+  $(res).innerHTML = out.map((r) => `<div class="row" ${r.ing ? `data-ing="${r.ing}"` : `data-id="${r.id || ''}"`}><div class="tx"><div>${esc(r.msg)}</div><small>${esc(r.file)}</small></div></div>`).join('');
+  S.yearRows = null; S.ingresos = null; await loadCatalogs();
+  if (currentTab === 'ingresos') renderIngresos();
+}
+$('#xml-input').addEventListener('change', (e) => subirXml(e, '#xml-result'));
+$('#i-xml').addEventListener('change', (e) => subirXml(e, '#i-xml-result'));
 
 // ---------- exportar CSV ----------
 $('#btn-csv').addEventListener('click', async () => {

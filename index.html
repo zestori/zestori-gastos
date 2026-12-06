@@ -53,8 +53,9 @@
           <option value="Personal">Personal</option>
         </select>
       </div>
+      <div id="gastos-sum"></div>
       <div id="pend-box"></div>
-      <div id="gastos-sum" class="sumbar"></div>
+      <h3 class="section-title">Lista de gastos</h3>
       <div id="gastos-list" class="list"></div>
     </section>
 
@@ -67,6 +68,7 @@
           <option value="">Todo</option>
         </select>
       </div>
+      <div id="r-ing"></div>
       <div id="r-kpis" class="kpis"></div>
       <h3 class="section-title">Por categoría</h3>
       <div id="r-cats" class="bars"></div>
@@ -79,6 +81,10 @@
         <select id="i-mes"></select>
         <select id="i-anio"></select>
       </div>
+      <label class="btn primary wide file-btn up-btn">🧾 Subir factura que emití (XML)
+        <input id="i-xml" type="file" accept=".xml,text/xml,application/xml" multiple hidden>
+      </label>
+      <div id="i-xml-result" class="list up-res"></div>
       <div id="i-resumen"></div>
       <div id="i-pend"></div>
       <h3 class="section-title" id="i-list-title">Facturas emitidas</h3>
@@ -106,9 +112,9 @@
 
     <nav class="tabbar">
       <button data-tab="capturar" class="active"><span>➕</span>Capturar</button>
+      <button data-tab="ingresos"><span>💰</span>Ingresos</button>
       <button data-tab="gastos"><span>📋</span>Gastos</button>
       <button data-tab="reportes"><span>📊</span>Reportes</button>
-      <button data-tab="ingresos"><span>💰</span>Ingresos</button>
       <button data-tab="facturas"><span>🧾</span>Facturas</button>
     </nav>
   </main>

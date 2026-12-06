@@ -124,3 +124,7 @@ summary { color: var(--green); font-size: 15px; padding: 6px 0; }
 .itable .tr.tot { font-weight: 700; border-bottom: 0; }
 .row.canc .tx div, .row.canc .amt { text-decoration: line-through; opacity: .55; }
 .seg button { font-size: 14px; }
+.icard .ln.sub { font-size: 14px; color: var(--muted); padding: 2px 0 2px 12px; }
+.icard .ln.neg span:last-child { color: var(--red); }
+.up-btn { margin: 0 0 12px; }
+.up-res { margin-bottom: 12px; }
