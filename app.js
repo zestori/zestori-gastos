@@ -551,45 +551,61 @@ $('#btn-icsv').addEventListener('click', async () => {
 });
 
 // ---------- datos para la declaración mensual (mismos campos del SAT) ----------
-const DCOLS = 'id,fecha,negocio,proveedor_nombre,uso_cfdi,forma_pago,metodo_pago,iva,total,base_tasa0,base_exento,cfdi_uuid,tipo_comprobante';
+const DCOLS = 'id,fecha,negocio,proveedor_nombre,uso_cfdi,forma_pago,metodo_pago,subtotal,descuento,iva,total,base_tasa0,base_exento,cfdi_uuid,tipo_comprobante';
 // El SAT muestra pesos sin centavos: redondea los valores y trunca el IVA acreditable.
 const ent = (n) => Math.round(Number(n) || 0).toLocaleString('es-MX');
 const T = (n) => Math.trunc(Number(n) || 0);
 const campo = (l, v, cls = '') => `<div class="ln ${cls}"><span>${l}</span><span>${typeof v === 'string' ? v : ent(v)}</span></div>`;
 const fila = (g, v) => `<div class="ln sub"><span>${fdia(g.fecha)} · ${esc((g.proveedor_nombre || '').slice(0, 28))}</span><span>${fmt(v)}</span></div>`;
+// Tarifa mensual del art. 96 LISR para 2026 (Anexo 8 RMF 2026): [límite inferior, cuota fija, % sobre excedente].
+// En los pagos provisionales se acumula: límites y cuotas por el número de meses.
+const TARIFA_ISR = [[0.01, 0, 1.92], [844.60, 16.22, 6.40], [7168.52, 420.95, 10.88], [12598.03, 1011.68, 16.00],
+  [14644.65, 1339.14, 17.92], [17533.65, 1856.84, 21.36], [35362.84, 5665.16, 23.52], [55736.69, 10457.09, 30.00],
+  [106410.51, 25659.23, 32.00], [141880.67, 37009.69, 34.00], [425642.00, 133488.54, 35.00]];
+function isrCausado(base, meses) {
+  if (base <= 0) return 0;
+  let r = TARIFA_ISR[0];
+  for (const t of TARIFA_ISR) if (base >= t[0] * meses) r = t;
+  return r[1] * meses + (base - r[0] * meses) * r[2] / 100;
+}
 
 async function datosDeclaracion(y, m) {
-  const pre = `${y}-${String(m).padStart(2, '0')}`, a = `${pre}-01`, b = new Date(y, m, 0).toLocaleDateString('en-CA');
-  const [ing, gm, pg] = await Promise.all([
+  const pre = `${y}-${String(m).padStart(2, '0')}`, a = `${pre}-01`, b = new Date(y, m, 0).toLocaleDateString('en-CA'), a0 = `${y}-01-01`;
+  const [ing, gy, pg] = await Promise.all([
     ingresosRows(),
-    fetchAll(() => sb.from('gastos').select(DCOLS).eq('tiene_factura', true).gte('fecha', a).lte('fecha', b).order('fecha')),
-    sb.from('gasto_pagos').select('doc_uuid,fecha_pago,imp_pagado,iva_pagado').gte('fecha_pago', a).lte('fecha_pago', b),
+    fetchAll(() => sb.from('gastos').select(DCOLS).eq('tiene_factura', true).gte('fecha', a0).lte('fecha', b).order('fecha')),
+    sb.from('gasto_pagos').select('doc_uuid,fecha_pago,imp_pagado,iva_pagado').gte('fecha_pago', a0).lte('fecha_pago', b),
   ]);
   const pagos = pg.data || [];
-  let ppd = [];
+  let ppdY = [];
   if (pagos.length) {
-    const { data } = await sb.from('gastos').select(DCOLS).in('cfdi_uuid', pagos.map((p) => p.doc_uuid));
+    const { data } = await sb.from('gastos').select(DCOLS).in('cfdi_uuid', [...new Set(pagos.map((p) => p.doc_uuid))]);
     const byU = Object.fromEntries((data || []).map((g) => [g.cfdi_uuid, g]));
-    ppd = pagos.map((p) => { const g = byU[p.doc_uuid]; if (!g) return null;
+    ppdY = pagos.map((p) => { const g = byU[p.doc_uuid]; if (!g) return null;
       const fr = Number(g.total) ? p.imp_pagado / g.total : 0;
-      return { ...g, fecha: p.fecha_pago, iva: p.iva_pagado ?? g.iva * fr, base_tasa0: g.base_tasa0 * fr, base_exento: g.base_exento * fr, _pago: true }; }).filter(Boolean);
+      return { ...g, fecha: p.fecha_pago, subtotal: g.subtotal * fr, descuento: (g.descuento || 0) * fr, iva: p.iva_pagado ?? g.iva * fr,
+        base_tasa0: g.base_tasa0 * fr, base_exento: g.base_exento * fr, _pago: true }; }).filter(Boolean);
   }
-  // Reglas con las que el SAT precarga el IVA acreditable (cuadradas contra sep y oct 2026):
+  // Reglas con las que el SAT precarga el IVA acreditable (cuadradas contra sep, oct y nov 2026):
   // uso G, no en efectivo, PUE por fecha de la factura y PPD por fecha de su complemento de pago.
   const usoG = (g) => (g.uso_cfdi || '').startsWith('G');
   const cuenta = (g) => usoG(g) && g.forma_pago !== '01';
-  const pue = gm.filter((g) => g.metodo_pago !== 'PPD');
-  const acr = [...pue.filter(cuenta), ...ppd.filter(usoG)];
+  const delMes = (g) => g.fecha >= a && g.fecha <= b;
+  const pueY = gy.filter((g) => g.metodo_pago !== 'PPD');
+  const acrY = [...pueY.filter(cuenta), ...ppdY.filter(usoG)];
+  const acr = acrY.filter(delMes), gm = gy.filter(delMes), pagosMes = pagos.filter((p) => p.fecha_pago >= a);
   const fuera = [
-    ...pue.filter((g) => !usoG(g) && Number(g.iva)).map((g) => [g, `uso ${g.uso_cfdi || '—'}`]),
-    ...pue.filter((g) => usoG(g) && g.forma_pago === '01' && (Number(g.iva) || Number(g.base_tasa0))).map((g) => [g, 'pagada en efectivo']),
-    ...gm.filter((g) => g.metodo_pago === 'PPD' && !pagos.some((p) => p.doc_uuid === g.cfdi_uuid)).map((g) => [g, 'PPD sin complemento de pago']),
+    ...gm.filter((g) => g.metodo_pago !== 'PPD' && !usoG(g) && Number(g.iva)).map((g) => [g, `uso ${g.uso_cfdi || '—'}`]),
+    ...gm.filter((g) => g.metodo_pago !== 'PPD' && usoG(g) && g.forma_pago === '01' && (Number(g.iva) || Number(g.base_tasa0))).map((g) => [g, 'pagada en efectivo']),
+    ...gm.filter((g) => g.metodo_pago === 'PPD' && !pagosMes.some((p) => p.doc_uuid === g.cfdi_uuid)).map((g) => [g, 'PPD sin complemento de pago']),
   ];
   const s = (arr, f) => arr.reduce((t, g) => t + Number(g[f] || 0), 0);
-  const hon = ing.filter((x) => x.tipo !== 'nomina' && x.estatus !== 'cancelada' &&
-    ((x.metodo_pago !== 'PPD' && x.fecha >= a && x.fecha <= b) || (x.metodo_pago === 'PPD' && x.estatus === 'pagada' && x.fecha_pago >= a && x.fecha_pago <= b)));
-  const acum = ing.filter((x) => x.tipo !== 'nomina' && x.estatus === 'pagada' && x.fecha_pago >= `${y}-01-01` && x.fecha_pago <= b);
-  return { pre, hon, acum, acr, fuera, s };
+  // Honorarios que cuenta el SAT en un periodo: PUE por fecha de la factura (no cancelada), PPD por fecha de pago.
+  const honEn = (d1, d2) => ing.filter((x) => x.tipo !== 'nomina' && x.estatus !== 'cancelada' &&
+    ((x.metodo_pago !== 'PPD' && x.fecha >= d1 && x.fecha <= d2) || (x.metodo_pago === 'PPD' && x.estatus === 'pagada' && x.fecha_pago >= d1 && x.fecha_pago <= d2)));
+  const hon = honEn(a, b);
+  const honAnt = m > 1 ? honEn(a0, new Date(y, m - 1, 0).toLocaleDateString('en-CA')) : [];
+  return { pre, hon, honAnt, acr, acrY, fuera, s };
 }
 
 async function openDeclaracion() {
@@ -598,14 +614,23 @@ async function openDeclaracion() {
   $('#d-title').textContent = `Declaración ${MESES_L[m - 1].toLowerCase()} ${y}`;
   $('#d-body').innerHTML = '<p class="muted">Calculando…</p>';
   $('#dsheet').classList.remove('hidden');
-  const { hon, acum, acr, fuera, s } = await datosDeclaracion(y, m);
-  const v16 = s(hon, 'subtotal') - s(hon, 'descuento'), ivaCargo = s(hon, 'iva'), retIva = s(hon, 'ret_iva'), retIsr = s(hon, 'ret_isr');
+  const { hon, honAnt, acr, acrY, fuera, s } = await datosDeclaracion(y, m);
+  const neto = (arr) => s(arr, 'subtotal') - s(arr, 'descuento');
+  const v16 = neto(hon), ivaCargo = s(hon, 'iva'), retIva = s(hon, 'ret_iva'), retIsr = s(hon, 'ret_isr');
   const iva16 = s(acr, 'iva'), b0 = s(acr, 'base_tasa0'), bx = s(acr, 'base_exento');
   const ivaPers = s(acr.filter((g) => g.negocio === 'Personal'), 'iva');
   const exentas = acr.filter((g) => Number(g.base_exento));
   const pendPUE = hon.filter((x) => x.estatus === 'pendiente');
   const res = Math.round(ivaCargo) - Math.round(retIva) - T(iva16);
+  // ISR (actividad empresarial y profesional): todo acumulado de enero al mes.
+  const ingMes = Math.round(v16), ingAnt = Math.round(neto(honAnt)), ingTot = ingMes + ingAnt;
+  const ded = Math.round(neto(acrY)), dedPers = Math.round(neto(acrY.filter((g) => g.negocio === 'Personal')));
+  const base = Math.max(0, ingTot - ded);
+  const causado = Math.round(isrCausado(base, m));
+  const retMes = Math.round(retIsr), retAnt = Math.round(s(honAnt, 'ret_isr')), retTot = retMes + retAnt;
+  const isrCargo = Math.max(0, causado - retTot);
   $('#d-body').innerHTML = `
+    <h3 class="d-imp">Impuesto al Valor Agregado</h3>
     <div class="card icard"><h3>IVA a cargo</h3>
       ${campo('Valor de los actos o actividades gravados a la tasa del 16%', v16, 'big')}
       <div class="det">Detalle (CAPTURAR): Otros actos gravados 16% = ${ent(v16)}; intereses 0; regalías 0</div>
@@ -616,11 +641,13 @@ async function openDeclaracion() {
       ${campo('IVA a cargo a la tasa del 16%', ivaCargo)}
       ${campo('Cantidad actualizada a reintegrarse derivada del ajuste', 0)}
       ${campo('Total de IVA a cargo', ivaCargo, 'sep big')}
+      <div class="det">Los campos que el SAT deja vacíos y en rojo (0% exportación, ajuste) llevan 0.</div>
       <details><summary>${hon.length} factura(s) emitida(s)</summary>${hon.map((x) => `<div class="ln sub"><span>${esc(folioDe(x))} · ${esc((x.cliente_nombre || '').slice(0, 24))}</span><span>${fmt(x.subtotal)}</span></div>`).join('')}</details>
       ${pendPUE.length ? `<div class="warn">⚠️ ${pendPUE.map(folioDe).join(', ')} sigue(n) por cobrar, pero el SAT la(s) cuenta en este mes porque es PUE.</div>` : ''}
     </div>
     <div class="card icard"><h3>IVA acreditable</h3>
       ${campo('Valor de los actos o actividades pagados a la tasa del 16%', iva16 / 0.16, 'big')}
+      <div class="det">Detalle (CAPTURAR): intereses 0; regalías 0; otros actos pagados 16% = ${ent(iva16 / 0.16)}</div>
       ${campo('Sujetos al estímulo de la región fronteriza', 0)}
       ${campo('Importación de bienes y servicios a la tasa del 16%', 0)}
       ${campo('Valor de los demás actos o actividades pagados a la tasa del 0%', b0)}
@@ -628,7 +655,7 @@ async function openDeclaracion() {
       ${exentas.length ? `<div class="det">Detalle de exentos (CAPTURAR): escribe 0 en todos los campos y reparte esto donde corresponda:${exentas.map((g) => fila(g, g.base_exento)).join('')}</div>` : ''}
       ${campo('IVA de actos o actividades pagados a la tasa del 16%', T(iva16), 'sep')}
       ${campo('IVA trasladado al contribuyente (efectivamente pagado)', T(iva16))}
-      <div class="det">Al CAPTURAR, todo va en "exclusivamente con actividades gravadas" (honorarios 16% y Zestori 0%).</div>
+      <div class="det">Al CAPTURAR: IVA de actos por los que no se está obligado = 0; proporción "Art. 5 de la LIVA" = 1.0000. Así todo el IVA queda acreditable (honorarios 16% y Zestori 0% son gravados).</div>
       ${campo('IVA acreditable', T(iva16))}
       ${campo('Monto acreditable actualizado a incrementar derivado del ajuste', 0)}
       ${campo('Total de IVA acreditable', T(iva16), 'sep big')}
@@ -636,19 +663,46 @@ async function openDeclaracion() {
       <details><summary>${acr.length} factura(s) que cuenta el SAT</summary>${acr.map((g) => fila(g, g.iva)).join('')}</details>
       ${fuera.length ? `<details><summary>${fuera.length} que el SAT no cuenta</summary>${fuera.map(([g, why]) => `<div class="ln sub"><span>${fdia(g.fecha)} · ${esc((g.proveedor_nombre || '').slice(0, 20))} · ${why}</span><span>${fmt(g.iva)}</span></div>`).join('')}</details>` : ''}
     </div>
-    <div class="card icard decl"><h3>Determinación (estimada)</h3>
+    <div class="card icard decl"><h3>Determinación de IVA (estimada)</h3>
       ${campo('Total de IVA a cargo', ivaCargo)}
       ${campo('(−) IVA retenido', retIva)}
-      ${campo('(−) IVA acreditable', T(iva16))}
-      ${campo(res >= 0 ? 'IVA a cargo' : 'Saldo a favor', Math.abs(res), 'sep big')}
+      ${campo('(−) Total de IVA acreditable', T(iva16))}
+      ${campo('Otras cantidades a cargo / a favor', 0)}
+      ${campo(res >= 0 ? 'Impuesto a cargo' : 'Saldo a favor', Math.abs(res), 'sep big')}
       <p class="muted small">Sin restar saldos a favor de meses anteriores. Si en el SAT te sale distinto, revisa las facturas del detalle.</p>
     </div>
-    <div class="card icard"><h3>ISR (referencia)</h3>
-      ${campo('Ingresos cobrados del mes (sin IVA)', s(hon, 'subtotal'))}
-      ${campo('ISR retenido del mes', retIsr)}
-      ${campo('Ingresos cobrados acumulados del año', s(acum, 'subtotal'))}
-      ${campo('ISR retenido acumulado', s(acum, 'ret_isr'))}
-      <p class="muted small">La pensión del IMSS no va aquí: es exenta y solo va en la declaración anual.</p>
+
+    <h3 class="d-imp">ISR personas físicas. Actividad empresarial y profesional</h3>
+    <div class="card icard"><h3>Ingresos</h3>
+      ${campo('¿Ingresos en copropiedad o sociedad conyugal?', 'No')}
+      ${campo('Ingresos cobrados del mes', ingMes, 'big')}
+      ${campo('¿Ingresos a disminuir? / ¿adicionales?', 'No')}
+      ${campo('Ingresos del mes', ingMes)}
+      ${campo('(−) Ingresos exentos', 0)}
+      ${campo('(+) Ingresos de meses anteriores', ingAnt)}
+      ${campo('Total de ingresos del periodo', ingTot, 'sep big')}
+      <p class="muted small">"Ingresos de meses anteriores" el SAT lo toma de tus declaraciones ya presentadas, no de tus facturas. Si te sale distinto, es porque en algún mes declaraste otro monto o falta presentar ese mes.</p>
+    </div>
+    <div class="card icard"><h3>Deducciones autorizadas</h3>
+      ${campo('Gastos de nómina no considerados en el prellenado', 0)}
+      ${campo(`(+) Compras y gastos del periodo (enero–${MESES_L[m - 1].toLowerCase()})`, ded, 'big')}
+      ${campo('(+) Deducción de inversiones del periodo', 0)}
+      ${campo('(+) Deducción inmediata de inversiones', 0)}
+      ${campo('¿Facilidades administrativas y estímulos?', 'No')}
+      ${campo('Total de deducciones autorizadas', ded, 'sep big')}
+      <p class="muted small">Según tus facturas sin IVA, con las mismas reglas que el IVA acreditable (uso G, no en efectivo), acumuladas desde enero. ${fmt(dedPers)} son personales con uso G03. El SAT precarga su propia cifra; usa la del SAT salvo que le falten facturas.</p>
+    </div>
+    <div class="card icard decl"><h3>Determinación de ISR</h3>
+      ${campo('Total de ingresos del periodo', ingTot)}
+      ${campo('(−) Total de deducciones autorizadas', ded)}
+      ${campo('(−) PTU y pérdidas fiscales de ejercicios anteriores', 0)}
+      ${campo('Base gravable', base, 'sep')}
+      ${campo('Impuesto causado', causado)}
+      ${campo('(−) Pagos provisionales efectuados con anterioridad', 0)}
+      ${campo('(−) Total de ISR retenido', retTot)}
+      <div class="det">Al CAPTURAR el ISR retenido, el SAT trae los meses anteriores y deja vacío "ISR retenido del mes": escribe <b>${ent(retMes)}</b>.<br>Meses anteriores según tus facturas: ${ent(retAnt)}.</div>
+      ${campo('Impuesto a cargo', isrCargo, 'sep big')}
+      <p class="muted small">${base ? `Impuesto causado con la tarifa 2026 del art. 96 acumulada a ${m} mes(es).` : 'Tus deducciones acumuladas superan tus ingresos, así que no hay ISR a pagar.'} El ISR retenido de más no sale como saldo a favor aquí; se recupera en la declaración anual. La pensión del IMSS no va en esta declaración.</p>
     </div>`;
 }
 $('#btn-decl').addEventListener('click', openDeclaracion);

@@ -133,3 +133,5 @@ summary { color: var(--green); font-size: 15px; padding: 6px 0; }
 .icard .det .ln.sub { padding-left: 0; }
 .icard details summary { font-size: 14px; }
 .icard .ln span:first-child { padding-right: 8px; }
+
+.d-imp { font-size: 15px; margin: 18px 4px 8px; color: var(--muted, #555); }
