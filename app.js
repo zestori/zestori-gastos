@@ -555,6 +555,7 @@ const DCOLS = 'id,fecha,negocio,proveedor_nombre,uso_cfdi,forma_pago,metodo_pago
 // El SAT muestra pesos sin centavos: redondea los valores y trunca el IVA acreditable.
 const ent = (n) => Math.round(Number(n) || 0).toLocaleString('es-MX');
 const T = (n) => Math.trunc(Number(n) || 0);
+const acr0 = (y, m) => `${y}-${String(m).padStart(2, '0')}-01`;
 const campo = (l, v, cls = '') => `<div class="ln ${cls}"><span>${l}</span><span>${typeof v === 'string' ? v : ent(v)}</span></div>`;
 const fila = (g, v) => `<div class="ln sub"><span>${fdia(g.fecha)} · ${esc((g.proveedor_nombre || '').slice(0, 28))}</span><span>${fmt(v)}</span></div>`;
 // Tarifa mensual del art. 96 LISR para 2026 (Anexo 8 RMF 2026): [límite inferior, cuota fija, % sobre excedente].
@@ -624,7 +625,8 @@ async function openDeclaracion() {
   const res = Math.round(ivaCargo) - Math.round(retIva) - T(iva16);
   // ISR (actividad empresarial y profesional): todo acumulado de enero al mes.
   const ingMes = Math.round(v16), ingAnt = Math.round(neto(honAnt)), ingTot = ingMes + ingAnt;
-  const ded = Math.round(neto(acrY)), dedPers = Math.round(neto(acrY.filter((g) => g.negocio === 'Personal')));
+  const dedMes = Math.round(neto(acr)), dedAnt = Math.round(neto(acrY.filter((g) => g.fecha < acr0(y, m)))), ded = dedMes + dedAnt;
+  const dedPers = Math.round(neto(acrY.filter((g) => g.negocio === 'Personal')));
   const base = Math.max(0, ingTot - ded);
   const causado = Math.round(isrCausado(base, m));
   const retMes = Math.round(retIsr), retAnt = Math.round(s(honAnt, 'ret_isr')), retTot = retMes + retAnt;
@@ -681,16 +683,19 @@ async function openDeclaracion() {
       ${campo('(−) Ingresos exentos', 0)}
       ${campo('(+) Ingresos de meses anteriores', ingAnt)}
       ${campo('Total de ingresos del periodo', ingTot, 'sep big')}
-      <p class="muted small">"Ingresos de meses anteriores" el SAT lo toma de tus declaraciones ya presentadas, no de tus facturas. Si te sale distinto, es porque en algún mes declaraste otro monto o falta presentar ese mes.</p>
+      <p class="muted small">"Ingresos de meses anteriores" el SAT lo suma de tus declaraciones ya presentadas, no de tus facturas. Si te sale menos, revisa si te falta presentar algún mes o si declaraste un monto distinto.</p>
     </div>
     <div class="card icard"><h3>Deducciones autorizadas</h3>
       ${campo('Gastos de nómina no considerados en el prellenado', 0)}
-      ${campo(`(+) Compras y gastos del periodo (enero–${MESES_L[m - 1].toLowerCase()})`, ded, 'big')}
+      ${campo('Compras y gastos facturados del mes', dedMes)}
+      <div class="det">Facturas recibidas PUE con uso G pagadas con banco o tarjeta, más lo pagado de facturas PPD con su complemento (sin IVA).</div>
+      ${campo('(+) Compras y gastos de meses anteriores', dedAnt)}
+      ${campo('(+) Compras y gastos del periodo', ded, 'big')}
       ${campo('(+) Deducción de inversiones del periodo', 0)}
       ${campo('(+) Deducción inmediata de inversiones', 0)}
       ${campo('¿Facilidades administrativas y estímulos?', 'No')}
       ${campo('Total de deducciones autorizadas', ded, 'sep big')}
-      <p class="muted small">Según tus facturas sin IVA, con las mismas reglas que el IVA acreditable (uso G, no en efectivo), acumuladas desde enero. ${fmt(dedPers)} son personales con uso G03. El SAT precarga su propia cifra; usa la del SAT salvo que le falten facturas.</p>
+      <p class="muted small">Igual que con los ingresos, el SAT toma los meses anteriores de tus declaraciones ya presentadas, no de tus facturas. ${fmt(dedPers)} de lo acumulado son gastos personales con uso G03 que el SAT precarga.</p>
     </div>
     <div class="card icard decl"><h3>Determinación de ISR</h3>
       ${campo('Total de ingresos del periodo', ingTot)}
