@@ -85,6 +85,7 @@
         <input id="i-xml" type="file" accept=".xml,text/xml,application/xml" multiple hidden>
       </label>
       <div id="i-xml-result" class="list up-res"></div>
+      <button id="btn-decl" class="btn ghost wide decl-btn">📄 Datos para la declaración del mes</button>
       <div id="i-resumen"></div>
       <div id="i-pend"></div>
       <h3 class="section-title" id="i-list-title">Facturas emitidas</h3>
@@ -171,6 +172,19 @@
       <label id="i-fpago-l">Fecha de pago<input id="i-fpago" type="date"></label>
       <label>Notas<input id="i-notas" placeholder="Opcional"></label>
     </form>
+  </div>
+
+  <!-- Datos para la declaración -->
+  <div id="dsheet" class="sheet hidden">
+    <div class="sheet-bg" data-close></div>
+    <div class="sheet-body tall">
+      <div class="sheet-head">
+        <button type="button" class="btn link" data-close>Cerrar</button>
+        <strong id="d-title">Declaración</strong><span></span>
+      </div>
+      <p class="muted small">Mismos campos y nombres que la declaración de IVA del SAT, en pesos sin centavos.</p>
+      <div id="d-body"></div>
+    </div>
   </div>
 
   <!-- Lista completa de conceptos -->

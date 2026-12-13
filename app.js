@@ -550,6 +550,109 @@ $('#btn-icsv').addEventListener('click', async () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ingresos-${y}.csv`; a.click();
 });
 
+// ---------- datos para la declaración mensual (mismos campos del SAT) ----------
+const DCOLS = 'id,fecha,negocio,proveedor_nombre,uso_cfdi,forma_pago,metodo_pago,iva,total,base_tasa0,base_exento,cfdi_uuid,tipo_comprobante';
+// El SAT muestra pesos sin centavos: redondea los valores y trunca el IVA acreditable.
+const ent = (n) => Math.round(Number(n) || 0).toLocaleString('es-MX');
+const T = (n) => Math.trunc(Number(n) || 0);
+const campo = (l, v, cls = '') => `<div class="ln ${cls}"><span>${l}</span><span>${typeof v === 'string' ? v : ent(v)}</span></div>`;
+const fila = (g, v) => `<div class="ln sub"><span>${fdia(g.fecha)} · ${esc((g.proveedor_nombre || '').slice(0, 28))}</span><span>${fmt(v)}</span></div>`;
+
+async function datosDeclaracion(y, m) {
+  const pre = `${y}-${String(m).padStart(2, '0')}`, a = `${pre}-01`, b = new Date(y, m, 0).toLocaleDateString('en-CA');
+  const [ing, gm, pg] = await Promise.all([
+    ingresosRows(),
+    fetchAll(() => sb.from('gastos').select(DCOLS).eq('tiene_factura', true).gte('fecha', a).lte('fecha', b).order('fecha')),
+    sb.from('gasto_pagos').select('doc_uuid,fecha_pago,imp_pagado,iva_pagado').gte('fecha_pago', a).lte('fecha_pago', b),
+  ]);
+  const pagos = pg.data || [];
+  let ppd = [];
+  if (pagos.length) {
+    const { data } = await sb.from('gastos').select(DCOLS).in('cfdi_uuid', pagos.map((p) => p.doc_uuid));
+    const byU = Object.fromEntries((data || []).map((g) => [g.cfdi_uuid, g]));
+    ppd = pagos.map((p) => { const g = byU[p.doc_uuid]; if (!g) return null;
+      const fr = Number(g.total) ? p.imp_pagado / g.total : 0;
+      return { ...g, fecha: p.fecha_pago, iva: p.iva_pagado ?? g.iva * fr, base_tasa0: g.base_tasa0 * fr, base_exento: g.base_exento * fr, _pago: true }; }).filter(Boolean);
+  }
+  // Reglas con las que el SAT precarga el IVA acreditable (cuadradas contra sep y oct 2026):
+  // uso G, no en efectivo, PUE por fecha de la factura y PPD por fecha de su complemento de pago.
+  const usoG = (g) => (g.uso_cfdi || '').startsWith('G');
+  const cuenta = (g) => usoG(g) && g.forma_pago !== '01';
+  const pue = gm.filter((g) => g.metodo_pago !== 'PPD');
+  const acr = [...pue.filter(cuenta), ...ppd.filter(usoG)];
+  const fuera = [
+    ...pue.filter((g) => !usoG(g) && Number(g.iva)).map((g) => [g, `uso ${g.uso_cfdi || '—'}`]),
+    ...pue.filter((g) => usoG(g) && g.forma_pago === '01' && (Number(g.iva) || Number(g.base_tasa0))).map((g) => [g, 'pagada en efectivo']),
+    ...gm.filter((g) => g.metodo_pago === 'PPD' && !pagos.some((p) => p.doc_uuid === g.cfdi_uuid)).map((g) => [g, 'PPD sin complemento de pago']),
+  ];
+  const s = (arr, f) => arr.reduce((t, g) => t + Number(g[f] || 0), 0);
+  const hon = ing.filter((x) => x.tipo !== 'nomina' && x.estatus !== 'cancelada' &&
+    ((x.metodo_pago !== 'PPD' && x.fecha >= a && x.fecha <= b) || (x.metodo_pago === 'PPD' && x.estatus === 'pagada' && x.fecha_pago >= a && x.fecha_pago <= b)));
+  const acum = ing.filter((x) => x.tipo !== 'nomina' && x.estatus === 'pagada' && x.fecha_pago >= `${y}-01-01` && x.fecha_pago <= b);
+  return { pre, hon, acum, acr, fuera, s };
+}
+
+async function openDeclaracion() {
+  const y = +$('#i-anio').value, m = +$('#i-mes').value;
+  if (!m) return toast('Elige un mes');
+  $('#d-title').textContent = `Declaración ${MESES_L[m - 1].toLowerCase()} ${y}`;
+  $('#d-body').innerHTML = '<p class="muted">Calculando…</p>';
+  $('#dsheet').classList.remove('hidden');
+  const { hon, acum, acr, fuera, s } = await datosDeclaracion(y, m);
+  const v16 = s(hon, 'subtotal') - s(hon, 'descuento'), ivaCargo = s(hon, 'iva'), retIva = s(hon, 'ret_iva'), retIsr = s(hon, 'ret_isr');
+  const iva16 = s(acr, 'iva'), b0 = s(acr, 'base_tasa0'), bx = s(acr, 'base_exento');
+  const ivaPers = s(acr.filter((g) => g.negocio === 'Personal'), 'iva');
+  const exentas = acr.filter((g) => Number(g.base_exento));
+  const pendPUE = hon.filter((x) => x.estatus === 'pendiente');
+  const res = Math.round(ivaCargo) - Math.round(retIva) - T(iva16);
+  $('#d-body').innerHTML = `
+    <div class="card icard"><h3>IVA a cargo</h3>
+      ${campo('Valor de los actos o actividades gravados a la tasa del 16%', v16, 'big')}
+      <div class="det">Detalle (CAPTURAR): Otros actos gravados 16% = ${ent(v16)}; intereses 0; regalías 0</div>
+      ${campo('Gravados a la tasa del 0% exportación', 0)}
+      ${campo('Gravados a la tasa del 0% otros', 0)}
+      ${campo('Suma de los actos o actividades gravados', v16, 'sep')}
+      ${campo('Exentos', 0)}${campo('No objeto del impuesto', 0)}
+      ${campo('IVA a cargo a la tasa del 16%', ivaCargo)}
+      ${campo('Cantidad actualizada a reintegrarse derivada del ajuste', 0)}
+      ${campo('Total de IVA a cargo', ivaCargo, 'sep big')}
+      <details><summary>${hon.length} factura(s) emitida(s)</summary>${hon.map((x) => `<div class="ln sub"><span>${esc(folioDe(x))} · ${esc((x.cliente_nombre || '').slice(0, 24))}</span><span>${fmt(x.subtotal)}</span></div>`).join('')}</details>
+      ${pendPUE.length ? `<div class="warn">⚠️ ${pendPUE.map(folioDe).join(', ')} sigue(n) por cobrar, pero el SAT la(s) cuenta en este mes porque es PUE.</div>` : ''}
+    </div>
+    <div class="card icard"><h3>IVA acreditable</h3>
+      ${campo('Valor de los actos o actividades pagados a la tasa del 16%', iva16 / 0.16, 'big')}
+      ${campo('Sujetos al estímulo de la región fronteriza', 0)}
+      ${campo('Importación de bienes y servicios a la tasa del 16%', 0)}
+      ${campo('Valor de los demás actos o actividades pagados a la tasa del 0%', b0)}
+      ${campo('Pagados por los que no se pagará el IVA (exentos)', bx)}
+      ${exentas.length ? `<div class="det">Detalle de exentos (CAPTURAR): escribe 0 en todos los campos y reparte esto donde corresponda:${exentas.map((g) => fila(g, g.base_exento)).join('')}</div>` : ''}
+      ${campo('IVA de actos o actividades pagados a la tasa del 16%', T(iva16), 'sep')}
+      ${campo('IVA trasladado al contribuyente (efectivamente pagado)', T(iva16))}
+      <div class="det">Al CAPTURAR, todo va en "exclusivamente con actividades gravadas" (honorarios 16% y Zestori 0%).</div>
+      ${campo('IVA acreditable', T(iva16))}
+      ${campo('Monto acreditable actualizado a incrementar derivado del ajuste', 0)}
+      ${campo('Total de IVA acreditable', T(iva16), 'sep big')}
+      <p class="muted small">De este IVA, ${fmt(ivaPers)} viene de facturas personales con uso G03. El SAT las precarga, pero en rigor no son acreditables; tú decides si las dejas.</p>
+      <details><summary>${acr.length} factura(s) que cuenta el SAT</summary>${acr.map((g) => fila(g, g.iva)).join('')}</details>
+      ${fuera.length ? `<details><summary>${fuera.length} que el SAT no cuenta</summary>${fuera.map(([g, why]) => `<div class="ln sub"><span>${fdia(g.fecha)} · ${esc((g.proveedor_nombre || '').slice(0, 20))} · ${why}</span><span>${fmt(g.iva)}</span></div>`).join('')}</details>` : ''}
+    </div>
+    <div class="card icard decl"><h3>Determinación (estimada)</h3>
+      ${campo('Total de IVA a cargo', ivaCargo)}
+      ${campo('(−) IVA retenido', retIva)}
+      ${campo('(−) IVA acreditable', T(iva16))}
+      ${campo(res >= 0 ? 'IVA a cargo' : 'Saldo a favor', Math.abs(res), 'sep big')}
+      <p class="muted small">Sin restar saldos a favor de meses anteriores. Si en el SAT te sale distinto, revisa las facturas del detalle.</p>
+    </div>
+    <div class="card icard"><h3>ISR (referencia)</h3>
+      ${campo('Ingresos cobrados del mes (sin IVA)', s(hon, 'subtotal'))}
+      ${campo('ISR retenido del mes', retIsr)}
+      ${campo('Ingresos cobrados acumulados del año', s(acum, 'subtotal'))}
+      ${campo('ISR retenido acumulado', s(acum, 'ret_isr'))}
+      <p class="muted small">La pensión del IMSS no va aquí: es exenta y solo va en la declaración anual.</p>
+    </div>`;
+}
+$('#btn-decl').addEventListener('click', openDeclaracion);
+
 // ---------- facturas XML ----------
 function parseCfdi(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -570,7 +673,14 @@ function parseCfdi(text) {
       if (at(t, 'Impuesto') === '002') retIva += +at(t, 'Importe') || 0;
     }
   }
-  const conceptos = kids(root, 'Conceptos').flatMap((x) => kids(x, 'Concepto')).map((c) => at(c, 'Descripcion').trim());
+  const concEls = kids(root, 'Conceptos').flatMap((x) => kids(x, 'Concepto'));
+  const conceptos = concEls.map((c) => at(c, 'Descripcion').trim());
+  let base0 = 0, baseEx = 0;
+  for (const t of concEls.flatMap((c) => [...c.getElementsByTagNameNS('*', 'Traslado')])) {
+    if (at(t, 'Impuesto') !== '002') continue;
+    if (at(t, 'TipoFactor') === 'Exento') baseEx += +at(t, 'Base') || 0;
+    else if (at(t, 'TipoFactor') === 'Tasa' && Number(at(t, 'TasaOCuota')) === 0) base0 += +at(t, 'Base') || 0;
+  }
   const tfd = doc.getElementsByTagNameNS('*', 'TimbreFiscalDigital')[0];
   const nomEl = doc.getElementsByTagNameNS('*', 'Nomina')[0];
   const nomina = nomEl ? {
@@ -580,24 +690,38 @@ function parseCfdi(text) {
     exento: [...doc.getElementsByTagNameNS('*', 'Percepciones')].reduce((s, p) => s + (+at(p, 'TotalExento') || 0), 0),
   } : null;
   const pagos = [...doc.getElementsByTagNameNS('*', 'Pago')].flatMap((p) => [...p.getElementsByTagNameNS('*', 'DoctoRelacionado')]
-    .map((d) => ({ uuid: at(d, 'IdDocumento').toLowerCase(), fecha: at(p, 'FechaPago').slice(0, 10) })));
+    .map((d) => {
+      const tr = [...d.getElementsByTagNameNS('*', 'TrasladoDR')].filter((t) => at(t, 'ImpuestoDR') === '002');
+      return { uuid: at(d, 'IdDocumento').toLowerCase(), fecha: at(p, 'FechaPago').slice(0, 10), imp: +at(d, 'ImpPagado') || 0,
+        iva: tr.length ? r2(tr.reduce((s, t) => s + (+at(t, 'ImporteDR') || 0), 0)) : null };
+    }));
   return {
     tipo: at(root, 'TipoDeComprobante'), fecha: at(root, 'Fecha').slice(0, 10),
     subtotal: +at(root, 'SubTotal') || 0, descuento: +at(root, 'Descuento') || 0, total: +at(root, 'Total') || 0,
     forma: at(root, 'FormaPago'), metodo: at(root, 'MetodoPago'), uso: at(rc, 'UsoCFDI'),
     rfc: at(em, 'Rfc'), nombre: at(em, 'Nombre'), recRfc: at(rc, 'Rfc'), recNombre: at(rc, 'Nombre'),
-    serie: at(root, 'Serie'), folio: at(root, 'Folio'), pagos, nomina, iva: r2(iva), ieps: r2(ieps), retIsr: r2(retIsr), retIva: r2(retIva),
+    serie: at(root, 'Serie'), folio: at(root, 'Folio'), pagos, nomina, base0: r2(base0), baseEx: r2(baseEx), iva: r2(iva), ieps: r2(ieps), retIsr: r2(retIsr), retIva: r2(retIva),
     conceptos: conceptos.join(' · ').slice(0, 300), uuid: at(tfd, 'UUID').toLowerCase(),
   };
 }
 const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA'); };
+
+async function importPagoProveedor(f, file) {
+  if (!f.uuid || !f.pagos.length) return { file: file.name, msg: '⚠️ Complemento de pago sin documentos' };
+  const rows = f.pagos.map((p) => ({ rep_uuid: f.uuid, doc_uuid: p.uuid, fecha_pago: p.fecha, imp_pagado: p.imp, iva_pagado: p.iva }));
+  const { error } = await sb.from('gasto_pagos').upsert(rows, { onConflict: 'rep_uuid,doc_uuid', ignoreDuplicates: true });
+  if (error) return { file: file.name, msg: '❌ ' + error.message };
+  const { data } = await sb.from('gastos').select('proveedor_nombre').in('cfdi_uuid', rows.map((r) => r.doc_uuid));
+  return { file: file.name, msg: `💳 Pago de ${f.nombre} del ${fdia(rows[0].fecha_pago)} (${fmt(rows.reduce((s, r) => s + r.imp_pagado, 0))})${data?.length ? '' : ' · sube también la factura PPD'}` };
+}
 
 async function importXml(file) {
   let f;
   try { f = parseCfdi(await file.text()); } catch (e) { return { file: file.name, msg: '❌ ' + e.message }; }
   if (f.rfc === MI_RFC) return importIngreso(f, file);
   if (f.tipo === 'N' && f.recRfc === MI_RFC) return importNomina(f, file);
-  if (f.tipo === 'P' || f.tipo === 'N') return { file: file.name, msg: `↪︎ ${f.tipo === 'P' ? 'Complemento de pago' : 'Nómina'}: no es gasto` };
+  if (f.tipo === 'P') return importPagoProveedor(f, file);
+  if (f.tipo === 'N') return { file: file.name, msg: '↪︎ Nómina de otra persona: no se registró' };
   if (!f.uuid) return { file: file.name, msg: '❌ Sin timbre fiscal (UUID)' };
   const { data: dup } = await sb.from('gastos').select('id').eq('cfdi_uuid', f.uuid).maybeSingle();
   if (dup) return { file: file.name, msg: `✓ Ya estaba: ${f.nombre} ${fmt(f.total)}`, id: dup.id };
@@ -606,7 +730,7 @@ async function importXml(file) {
     proveedor_rfc: f.rfc, proveedor_nombre: f.nombre, subtotal: sg * f.subtotal, descuento: f.descuento,
     iva: sg * f.iva, ieps: sg * f.ieps, ret_isr: f.retIsr, ret_iva: f.retIva, total: sg * f.total,
     iva_estimado: false, tiene_factura: true, cfdi_uuid: f.uuid, tipo_comprobante: f.tipo,
-    forma_pago: f.forma, metodo_pago: f.metodo, uso_cfdi: f.uso,
+    forma_pago: f.forma, metodo_pago: f.metodo, uso_cfdi: f.uso, base_tasa0: f.base0, base_exento: f.baseEx,
   };
   let prov = S.provs[f.rfc];
   if (!prov) {
